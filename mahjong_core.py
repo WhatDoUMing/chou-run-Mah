@@ -48,7 +48,20 @@ def is_numbered(tile: int) -> bool:
 ALL_TILES = [t for t in range(1, 38) if t not in [10, 20, 30] for _ in range(4)]
 
 # ====================== 向听数计算 ======================
+from functools import lru_cache
+
+@lru_cache(maxsize=8192)
+def _calc_shanten_cached(tiles: tuple) -> int:
+    return _calc_shanten_impl(list(tiles))
+
+@lru_cache(maxsize=65536)
+def _extract_cached(counts: tuple, pos: int) -> Tuple[int, int]:
+    return _extract_impl(list(counts), pos)
+
 def calc_shanten(tiles: List[int]) -> int:
+    return _calc_shanten_cached(tuple(tiles))
+
+def _calc_shanten_impl(tiles: List[int]) -> int:
     """计算向听数 (-1=和牌, 0=听牌, 1-N=差N步)
     支持各种手牌数量，自动适配
     """
@@ -58,7 +71,7 @@ def calc_shanten(tiles: List[int]) -> int:
         min_s = 99
         for i, t in enumerate(tiles):
             test = tiles[:i] + tiles[i+1:]
-            s = calc_shanten(test)
+            s = _calc_shanten_impl(test)
             if s < min_s:
                 min_s = s
         return min_s
@@ -68,7 +81,7 @@ def calc_shanten(tiles: List[int]) -> int:
         # 尝试去掉多余牌到13张
         if n > 13:
             # 去掉多余牌，取前13张
-            return calc_shanten(tiles[:13])
+            return _calc_shanten_impl(tiles[:13])
         elif n < 13 and n > 0:
             # 少于13张，暂时返回差值（近似）
             return max(0, 8 - n)  # 粗略估计
@@ -94,6 +107,9 @@ def calc_shanten(tiles: List[int]) -> int:
     return min_s
 
 def _extract(counts: List[int], pos: int) -> Tuple[int, int]:
+    return _extract_cached(tuple(counts), pos)
+
+def _extract_impl(counts: List[int], pos: int) -> Tuple[int, int]:
     """贪心+递归提取面子/搭子，返回 (面子数, 搭子数)"""
     while pos < 34 and counts[pos] == 0:
         pos += 1

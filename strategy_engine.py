@@ -328,12 +328,21 @@ class OpponentAI:
         test.remove(tile)
         test.remove(tile)
         shanten_after = calc_shanten(test)
-        # AI基本策略：向听不升就碰
+        # 【改进】碰的决策更积极
+        # 1. 向听不升就碰（原来就支持）
         if shanten_after <= shanten_before:
             return True, f"碰后向听{shanten_after}"
-        # 字牌边张谨慎
+        # 2. 向听升高1但手牌少于6张（快听牌了），可以碰
+        if shanten_after == shanten_before + 1 and len(hand) <= 7:
+            return True, "手牌少，碰后加速听牌"
+        # 3. 字牌边张不再一律拒绝，向听不高时也碰
         if not is_numbered(tile) or tile_digit(tile) in [1, 9]:
+            if shanten_before <= 3:
+                return True, "向听不高，字牌/边张也碰"
             return False, "字牌边张少碰"
+        # 4. 数牌中张，向听升高1也碰（加快做牌速度）
+        if shanten_after == shanten_before + 1:
+            return True, "数牌中张，碰后加快做牌"
         return self.level != 'hard', "根据难度决定"
 
     def should_kong(self, tile: int) -> Tuple[bool, str]:
@@ -347,9 +356,15 @@ class OpponentAI:
         for _ in range(3):
             test.remove(tile)
         shanten_after = calc_shanten(test)
+        # 【改进】杠的决策更积极
+        # 1. 杠后向听不升超过1就杠（原来就支持）
         if shanten_after <= shanten_before + 1:
             return True, "杠后摸牌有利"
-        return self.level == 'easy', "难度决定"
+        # 2. 快听牌时（向听<=1），如果杠后向听升高2，风险太大，不杠
+        if shanten_before <= 1 and shanten_after >= shanten_before + 2:
+            return False, "快听牌，杠风险太大"
+        # 3. 其他情况（向听较高），摸牌机会多，可以杠
+        return True, "向听较高，杠后摸牌机会多"
 
     def should_chi(self, tile: int) -> Tuple[bool, Optional[List[int]]]:
         hand = self.game.players_tiles[self.player_id]
@@ -368,7 +383,15 @@ class OpponentAI:
                 best_shanten = s
                 best_combo = combo
         shanten_before = calc_shanten(hand)
+        # 【改进】吃的决策更积极
+        # 1. 吃后向听不升就吃（原来就支持）
         if best_shanten <= shanten_before:
+            return True, best_combo
+        # 2. 吃后向听升高1但手牌少于7张，也吃
+        if best_shanten == shanten_before + 1 and len(hand) <= 7:
+            return True, best_combo
+        # 3. 向听较高（>=3），吃后加快做牌
+        if shanten_before >= 3:
             return True, best_combo
         return self.level == 'easy', best_combo
 

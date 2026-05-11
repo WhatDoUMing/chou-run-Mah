@@ -21,31 +21,70 @@ from torch.utils.data import Dataset, DataLoader
 # ─── 牌常量（和 mahjong_core 保持一致）────────────────────────
 TILE_NAMES = {
     1:'一万',2:'二万',3:'三万',4:'四万',5:'五万',6:'六万',7:'七万',8:'八万',9:'九万',
-    10:'一筒',11:'二筒',12:'三筒',13:'四筒',14:'五筒',15:'六筒',16:'七筒',17:'八筒',18:'九筒',
-    19:'一条',20:'二条',21:'三条',22:'四条',23:'五条',24:'六条',25:'七条',26:'八条',27:'九条',
-    28:'东',29:'南',30:'西',31:'北',32:'红中',33:'发财',34:'白板'
+    11:'一筒',12:'二筒',13:'三筒',14:'四筒',15:'五筒',16:'六筒',17:'七筒',18:'八筒',19:'九筒',
+    21:'一条',22:'二条',23:'三条',24:'四条',25:'五条',26:'六条',27:'七条',28:'八条',29:'九条',
+    31:'东风',32:'南风',33:'西风',34:'北风',35:'红中',36:'发财',37:'白板'
 }
 
 NUM_TILES = 34  # 1-34
 
 # ─── 神经网络模型 ─────────────────────────────────────────────
 class DiscardNet(nn.Module):
-    def __init__(self, input_dim=71, hidden1=256, hidden2=128, num_tiles=34):
+    """
+    增强版弃牌预测网络
+    输入: 105维 (34手牌 + 34弃牌 + 3标量 + 34对手副露)
+    输出: 34维 (每张牌的弃牌评分)
+    """
+    def __init__(self, input_dim=105, hidden1=256, hidden2=128, num_tiles=34):
         super().__init__()
-        self.net = nn.Sequential(
+        
+        # 共享特征提取层
+        self.shared = nn.Sequential(
             nn.Linear(input_dim, hidden1),
             nn.ReLU(),
             nn.BatchNorm1d(hidden1),
             nn.Dropout(0.2),
+        )
+        
+        # 弃牌预测分支
+        self.discard_branch = nn.Sequential(
             nn.Linear(hidden1, hidden2),
             nn.ReLU(),
             nn.BatchNorm1d(hidden2),
             nn.Dropout(0.1),
             nn.Linear(hidden2, num_tiles),
         )
+        
+        # 对手行为预测分支（预测对手可能胡的牌型）
+        self.opponent_branch = nn.Sequential(
+            nn.Linear(hidden1, hidden2),
+            nn.ReLU(),
+            nn.BatchNorm1d(hidden2),
+            nn.Dropout(0.1),
+            nn.Linear(hidden2, num_tiles),
+        )
+        
+        # 危险牌评估（点炮风险）
+        self.danger_branch = nn.Sequential(
+            nn.Linear(hidden1, 64),
+            nn.ReLU(),
+            nn.Linear(64, num_tiles),
+            nn.Sigmoid(),  # 输出0-1的危险概率
+        )
 
     def forward(self, x):
-        return self.net(x)
+        shared_feat = self.shared(x)
+        discard_scores = self.discard_branch(shared_feat)
+        opponent_pred = self.opponent_branch(shared_feat)
+        danger_scores = self.danger_branch(shared_feat)
+        return discard_scores, opponent_pred, danger_scores
+    
+    def predict(self, x):
+        """推理模式：只返回弃牌评分"""
+        discard_scores, opponent_pred, danger_scores = self.forward(x)
+        # 综合评分：弃牌分 - 危险分*0.5 + 对手预测信息
+        combined = discard_scores - danger_scores * 0.5 + opponent_pred * 0.3
+        return combined
 
 
 # ─── 特征工程 ─────────────────────────────────────────────────
@@ -59,38 +98,61 @@ def hand_to_counts(hand):
 
 
 def discards_to_counts(all_discards):
-    """所有已打出牌 → 34维计数向量"""
+    """所有已打出牌 → 34维计数向量
+    支持两种格式：
+      - 纯tile列表 [21, 31, 37, ...]
+      - (player, tile)元组列表 [(0,21), (1,31), ...]
+    """
     cnt = [0] * NUM_TILES
-    for t in all_discards:
+    for item in all_discards:
+        t = item[1] if isinstance(item, tuple) else item
         if 1 <= t <= NUM_TILES:
             cnt[t - 1] += 1
     return cnt
 
 
-def build_features(hand, all_discards, shanten, round_num=0, wind=0, extra_tiles=0):
+def melds_to_counts(melds):
     """
-    构建输入特征向量
+    对手副露信息 → 34维计数向量
+    melds: list of {'type': 'pong'/'kong'/'chi', 'tiles': [t1,t2,t3]}
+    """
+    cnt = [0] * NUM_TILES
+    if not melds:
+        return cnt
+    for meld in melds:
+        for t in meld.get('tiles', []):
+            if 1 <= t <= NUM_TILES:
+                cnt[t - 1] += 1
+    return cnt
+
+
+def build_features(hand, all_discards, shanten, round_num=0, wind=0, extra_tiles=0, opponent_melds=None):
+    """
+    构建输入特征向量 (105维)
     hand: 玩家当前手牌列表（13张）
     all_discards: 所有已打出牌列表
     shanten: 当前向听数
     round_num: 第几轮（0-17）
     wind: 座位风向（0东1南2西3北）
     extra_tiles: 剩余牌堆数量（0=未知）
-    返回: torch.Tensor (71,)
+    opponent_melds: 对手副露列表 [meld1, meld2, ...]
+    返回: torch.Tensor (105,)
     """
     hand_cnt = hand_to_counts(hand)
     disc_cnt = discards_to_counts(all_discards)
+    opp_cnt = melds_to_counts(opponent_melds or [])
 
     # 标准化
     hand_feat = [c / 4.0 for c in hand_cnt]           # 0~1
     disc_feat = [min(c / 4.0, 1.0) for c in disc_cnt]  # 0~1
+    opp_feat = [min(c / 4.0, 1.0) for c in opp_cnt]    # 对手副露归一化
     scalar = [
         shanten / 8.0,                                # 向听数归一化
         round_num / 17.0,                             # 轮次归一化
         wind / 3.0,                                   # 风向归一化
     ]
 
-    feat = hand_feat + disc_feat + scalar
+    feat = hand_feat + disc_feat + scalar + opp_feat
     return torch.tensor(feat, dtype=torch.float32)
 
 
@@ -103,11 +165,12 @@ class DiscardDataset(Dataset):
     def __init__(self, records):
         """
         records: list of {
-            'features': list[float],  # 71维
+            'features': list[float],  # 105维
             'discard': int,            # 弃牌 tile id (1-34)
             'won': bool,               # 最终是否赢
             'shanten_before': int,
             'shanten_after': int,
+            'opponent_melds': list,    # 对手副露信息
         }
         """
         self.records = records
@@ -160,10 +223,12 @@ def train_model(data_path, model_save_path, epochs=30, batch_size=256, lr=1e-3, 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f"️  设备: {device}")
 
-    model = DiscardNet().to(device)
+    model = DiscardNet(input_dim=105).to(device)
     optimizer = optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
     criterion = nn.CrossEntropyLoss(reduction='none')
+    # 对手预测损失（MSE）
+    opponent_criterion = nn.MSELoss()
 
     best_val_acc = 0
 
@@ -175,14 +240,27 @@ def train_model(data_path, model_save_path, epochs=30, batch_size=256, lr=1e-3, 
         total = 0
         for x, y, w in train_loader:
             x, y, w = x.to(device), y.to(device), w.to(device)
-            out = model(x)
-            loss = (criterion(out, y) * w).mean()
+            discard_scores, opponent_pred, danger_scores = model(x)
+            
+            # 主损失：弃牌预测
+            loss = (criterion(discard_scores, y) * w).mean()
+            
+            # 辅助损失：对手行为预测（用弃牌作为近似监督信号）
+            # 假设对手也倾向于弃掉他们副露相关的牌
+            opponent_target = torch.zeros_like(opponent_pred)
+            for i in range(len(y)):
+                opponent_target[i, y[i]] = 1.0  # 当前弃牌作为对手可能关注的牌
+            opp_loss = opponent_criterion(opponent_pred, opponent_target) * 0.3
+            
+            total_loss_batch = loss + opp_loss
+            
             optimizer.zero_grad()
-            loss.backward()
+            total_loss_batch.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
+            
             total_loss += loss.item() * x.size(0)
-            correct += (out.argmax(1) == y).sum().item()
+            correct += (discard_scores.argmax(1) == y).sum().item()
             total += x.size(0)
         scheduler.step()
         train_acc = correct / total
@@ -195,8 +273,8 @@ def train_model(data_path, model_save_path, epochs=30, batch_size=256, lr=1e-3, 
         with torch.no_grad():
             for x, y, w in val_loader:
                 x, y = x.to(device), y.to(device)
-                out = model(x)
-                val_correct += (out.argmax(1) == y).sum().item()
+                discard_scores, opponent_pred, danger_scores = model(x)
+                val_correct += (discard_scores.argmax(1) == y).sum().item()
                 val_total += x.size(0)
         val_acc = val_correct / val_total
 
@@ -228,28 +306,45 @@ class NNRecommender:
         else:
             print(f"[WARN]  模型文件不存在: {model_path}，将使用规则系统")
 
-    def get_scores(self, hand, all_discards, shanten, round_num=0, wind=0):
-        """返回34张牌的推荐评分（越高越好）"""
-        if not hasattr(self.model, 'net'):
-            return None
-        feat = build_features(hand, all_discards, shanten, round_num, wind).unsqueeze(0).to(self.device)
+    def get_scores(self, hand, all_discards, shanten, round_num=0, wind=0, opponent_melds=None):
+        """返回34张牌的推荐评分（越高越好），包含对手预测"""
+        feat = build_features(hand, all_discards, shanten, round_num, wind, opponent_melds=opponent_melds).unsqueeze(0).to(self.device)
         with torch.no_grad():
-            scores = self.model(feat).squeeze(0).cpu().numpy()
-        return scores
+            discard_scores, opponent_pred, danger_scores = self.model(feat)
+            discard_scores = discard_scores.squeeze(0).cpu().numpy()
+            danger_scores = danger_scores.squeeze(0).cpu().numpy()
+            opponent_pred = opponent_pred.squeeze(0).cpu().numpy()
+        
+        # 综合评分：弃牌分 - 危险分*0.5 + 对手预测*0.3
+        combined = discard_scores - danger_scores * 0.5 + opponent_pred * 0.3
+        
+        # 加偏置使分数为正（便于阅读）
+        combined = combined + 5.0
+        discard_scores = discard_scores + 5.0
+        
+        return combined, danger_scores, opponent_pred
 
-    def recommend(self, hand, all_discards, shanten, round_num=0, wind=0):
-        """返回推荐的 tile id"""
-        scores = self.get_scores(hand, all_discards, shanten, round_num, wind)
+    def recommend(self, hand, all_discards, shanten, round_num=0, wind=0, opponent_melds=None):
+        """返回推荐的 tile id，考虑对手行为"""
+        scores, danger, opponent = self.get_scores(hand, all_discards, shanten, round_num, wind, opponent_melds)
         if scores is None:
             return None
+        
         # 只在有牌的牌里选
-        hand_set = set(hand)
+        hand_set = set(t for t in hand if 1 <= t <= NUM_TILES)
         best_tile = None
         best_score = -float('inf')
         for t in hand_set:
-            if scores[t - 1] > best_score:
+            if 1 <= t <= NUM_TILES and scores[t - 1] > best_score:
                 best_score = scores[t - 1]
                 best_tile = t
+        
+        # 打印对手预测信息（调试用）
+        if opponent_melds:
+            dangerous_tiles = [(i+1, danger[i]) for i in range(34) if danger[i] > 0.5]
+            if dangerous_tiles:
+                print(f"[AI] 危险牌: {[(TILE_NAMES[t], f'{p:.2f}') for t, p in dangerous_tiles[:3]]}")
+        
         return best_tile
 
 

@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 周润麻 - 主游戏窗口（黑/金/墨绿配色）
 支持136张牌、吃碰杠、向听数推荐、胡牌动画、战绩系统
@@ -274,8 +274,11 @@ class MahjongGameAdapter:
         self.game = MahjongGame()
         self.player_hand = []
         self.ai_hands = {}
+        self.ai_melds = {}  # AI副露 {'east': [], 'north': [], 'west': []}
         self.melds = [[], [], [], []]  # 副露
         self.discard_pile = []
+        self.discard_pools = {'east': [], 'north': [], 'west': []}
+        self.wall = []
 
     def start_game(self):
         self.game = MahjongGame()
@@ -286,8 +289,11 @@ class MahjongGameAdapter:
             'east':  sorted(self.game.players_tiles[1]),
             'west':  sorted(self.game.players_tiles[3]),
         }
+        self.ai_melds = {'east': [], 'north': [], 'west': []}
         self.melds = [[], [], [], []]
         self.discard_pile = []
+        self.discard_pools = {'east': [], 'north': [], 'west': []}
+        self.wall = self.game.wall if hasattr(self.game, 'wall') else []
         self.game.discard_history = [[] for _ in range(4)]
 
     def draw_player_tile(self):
@@ -497,34 +503,42 @@ class GameWindow:
         # 中央牌桌
         cx, cy, cw, ch = 228, 8, 826, 784
 
-        # 北家
-        self.north_canvas = tk.Canvas(self.root, width=550, height=55, bg=C_GREEN_DEEP, highlightthickness=0)
-        self.main_canvas.create_window(cx + cw//2, cy + 28, window=self.north_canvas, anchor='center')
-        self._north_label_id = self.main_canvas.create_text(cx + cw//2, cy + 2, text=f'{self.ai_winds["north"]}（对家）', font=make_font(10), fill=C_GRAY_MID, anchor='n')
+        # 北家手牌
+        self.north_canvas = tk.Canvas(self.root, width=550, height=50, bg=C_GREEN_DEEP, highlightthickness=0)
+        self.main_canvas.create_window(cx + cw//2, cy + 38, window=self.north_canvas, anchor='center')
+        self._north_label_id = self.main_canvas.create_text(cx + cw//2, cy + 10, text=f'{self.ai_winds["north"]}（对家）', font=make_font(10), fill=C_GRAY_MID, anchor='n')
+        # 北家副露区
+        self.north_meld_canvas = tk.Canvas(self.root, width=550, height=55, bg=C_GREEN_DEEP, highlightthickness=0)
+        self.main_canvas.create_window(cx + cw//2, cy + 92, window=self.north_meld_canvas, anchor='center')
 
-        # 西家
-        self.west_canvas = tk.Canvas(self.root, width=65, height=260, bg=C_GREEN_DEEP, highlightthickness=0)
-        self.main_canvas.create_window(cx + 40, cy + 170, window=self.west_canvas, anchor='center')
-        self._west_label_id = self.main_canvas.create_text(cx + 40, cy + 62, text=f'{self.ai_winds["west"]}（上家）', font=make_font(10), fill=C_GRAY_MID, anchor='n')
+        # 西家手牌（增大尺寸）
+        self.west_canvas = tk.Canvas(self.root, width=80, height=300, bg=C_GREEN_DEEP, highlightthickness=0)
+        self.main_canvas.create_window(cx + 50, cy + 280, window=self.west_canvas, anchor='center')
+        self._west_label_id = self.main_canvas.create_text(cx + 50, cy + 120, text=f'{self.ai_winds["west"]}（上家）', font=make_font(10), fill=C_GRAY_MID, anchor='n')
+        # 西家副露区（增大）
+        self.west_meld_canvas = tk.Canvas(self.root, width=80, height=120, bg=C_GREEN_DEEP, highlightthickness=0)
+        self.main_canvas.create_window(cx + 50, cy + 500, window=self.west_meld_canvas, anchor='center')
 
-        # 东家
-        self.east_canvas = tk.Canvas(self.root, width=65, height=260, bg=C_GREEN_DEEP, highlightthickness=0)
-        self.main_canvas.create_window(cx + cw - 40, cy + 170, window=self.east_canvas, anchor='center')
-        self._east_label_id = self.main_canvas.create_text(cx + cw - 40, cy + 62, text=f'{self.ai_winds["east"]}（下家）', font=make_font(10), fill=C_GRAY_MID, anchor='n')
+        # 东家手牌（增大尺寸）
+        self.east_canvas = tk.Canvas(self.root, width=80, height=300, bg=C_GREEN_DEEP, highlightthickness=0)
+        self.main_canvas.create_window(cx + cw - 50, cy + 280, window=self.east_canvas, anchor='center')
+        self._east_label_id = self.main_canvas.create_text(cx + cw - 50, cy + 120, text=f'{self.ai_winds["east"]}（下家）', font=make_font(10), fill=C_GRAY_MID, anchor='n')
+        # 东家副露区（增大）
+        self.east_meld_canvas = tk.Canvas(self.root, width=80, height=120, bg=C_GREEN_DEEP, highlightthickness=0)
+        self.main_canvas.create_window(cx + cw - 50, cy + 500, window=self.east_meld_canvas, anchor='center')
 
-        # 弃牌池
-        self.table_canvas = tk.Canvas(self.root, width=480, height=260, bg=C_GREEN_DEEP, highlightthickness=0)
-        self.main_canvas.create_window(cx + cw//2, cy + 170, window=self.table_canvas, anchor='center')
-        self.main_canvas.create_rectangle(cx + cw//2 - 242, cy + 38, cx + cw//2 + 242, cy + 302, outline=C_GOLD, width=2)
+        # 弃牌池（上移避免与副露重叠）
+        self.table_canvas = tk.Canvas(self.root, width=640, height=340, bg=C_GREEN_DEEP, highlightthickness=0)
+        self.main_canvas.create_window(cx + cw//2, cy + 240, window=self.table_canvas, anchor='center')
+        self.main_canvas.create_rectangle(cx + cw//2 - 282, cy + 108, cx + cw//2 + 282, cy + 372, outline=C_GOLD, width=2)
 
         # 状态标签
         self.table_label = tk.Label(self.root, text='点击「新游戏」开始', font=make_font(11, 'bold'), bg=C_GREEN_DEEP, fg=C_GOLD)
-        self.main_canvas.create_window(cx + cw//2, cy + 318, window=self.table_label, anchor='center')
+        self.main_canvas.create_window(cx + cw//2, cy + 395, window=self.table_label, anchor='center')
 
-        # 吃碰杠胡 按钮（放在手牌上方）
-        cy2 = cy + ch
+        # 吃碰杠胡 按钮——用 place 直接定位，绕过 canvas 事件拦截
         self.claim_frame = tk.Frame(self.root, bg=C_GREEN_DEEP)
-        self.main_canvas.create_window(cx + cw//2, cy2 - 230, window=self.claim_frame, anchor='s')
+        self.claim_frame.place(x=cx + cw//2, y=cy + 430, anchor='n')
         self.btn_hu = tk.Button(self.claim_frame, text='胡', font=make_font(14, 'bold'), width=6, bg='#CC0000', fg='white',
                                command=lambda: self._on_claim('hu'), state='disabled')
         self.btn_kong = tk.Button(self.claim_frame, text='杠', font=make_font(14, 'bold'), width=6, bg='#1A5276', fg='white',
@@ -536,26 +550,22 @@ class GameWindow:
         self.btn_skip_claim = tk.Button(self.claim_frame, text='跳过', font=make_font(12), width=6, bg=C_GRAY_MID, fg='white',
                                         command=lambda: self._on_claim('skip'), state='disabled')
         for btn in [self.btn_hu, self.btn_kong, self.btn_pong, self.btn_chi, self.btn_skip_claim]:
-            btn.pack(side='left', padx=4, pady=6)
-        self.claim_frame.pack_propagate(False)
-
-        # 手牌区
-        # 碰/杠 提示标签（放在手牌上方）
-        self.indicator_frame = tk.Frame(self.root, bg=C_GREEN_DEEP)
-        self.main_canvas.create_window(cx + cw//2, cy2 - 195, window=self.indicator_frame, anchor='s')
-        self.lbl_pong = tk.Label(self.indicator_frame, text='碰！', font=make_font(20, 'bold'),
-                                bg='#CC0000', fg='#FFD700', padx=16, pady=4)
-        self.lbl_kong = tk.Label(self.indicator_frame, text='杠！', font=make_font(20, 'bold'),
-                                bg='#CC0000', fg='#FFD700', padx=16, pady=4)
-
-        self.hand_canvas = tk.Canvas(self.root, width=820, height=140, bg=C_GREEN_DEEP, highlightthickness=0, cursor='hand2')
-        self.main_canvas.create_window(cx + cw//2, cy2 - 75, window=self.hand_canvas, anchor='center')
+            btn.pack(side='left', padx=4, pady=4)
+        # 手牌区（按钮下方，上移）
+        self.hand_canvas = tk.Canvas(self.root, width=820, height=105, bg=C_GREEN_DEEP, highlightthickness=0, cursor='hand2')
+        self.hand_canvas.place(x=cx + cw//2, y=cy + 530, anchor='center')
         self.hand_canvas.bind('<Button-1>', self._on_hand_click)
         self.hand_canvas.bind('<Double-Button-1>', self._on_hand_double_click)
-        self.main_canvas.create_rectangle(cx + 10, cy2 - 150, cx + cw - 10, cy2 - 15, outline=C_GOLD, width=2)
-        self.main_canvas.create_text(cx + 30, cy2 - 145, text='🀄 你的手牌', font=make_font(13, 'bold'), fill=C_GOLD, anchor='w')
+
+        # 玩家副露区（手牌下方）——用 place 绕过 canvas 事件拦截
+        self.player_meld_canvas = tk.Canvas(self.root, width=820, height=60, bg=C_GREEN_DEEP, highlightthickness=0)
+        self.player_meld_canvas.place(x=cx + cw//2, y=cy + 620, anchor='center')
+
+        # 金色边框（覆盖手牌+副露）
+        self.main_canvas.create_rectangle(cx + 10, cy + 480, cx + cw - 10, cy + 655, outline=C_GOLD, width=2)
+        self.main_canvas.create_text(cx + 30, cy + 485, text='🀄 你的手牌', font=make_font(13, 'bold'), fill=C_GOLD, anchor='w')
         self.hand_info_label = tk.Label(self.root, text='', font=make_font(10), bg=C_GREEN_DEEP, fg=C_GRAY_LIGHT)
-        self.main_canvas.create_window(cx + cw - 30, cy2 - 145, window=self.hand_info_label, anchor='e')
+        self.main_canvas.create_window(cx + cw - 30, cy + 485, window=self.hand_info_label, anchor='e')
 
     def _build_left_panel(self, parent):
         parent.columnconfigure(0, weight=1)
@@ -662,6 +672,7 @@ class GameWindow:
         self._refresh_analysis()
         self._update_table()
         self._draw_ai_hands()
+        self._draw_melds()
 
     # ─── 飞行动画方法 ──────────────────────────────────
     def _clear_flying_tiles(self):
@@ -679,7 +690,7 @@ class GameWindow:
     def _fly_tile_to_hand(self, tile, target_x, start_x, callback=None):
         """单张牌飞行动画（在hand_canvas上从start_x飞到target_x）"""
         tw = TILE_W
-        y = 30
+        y = 22
         photo = _get_tile_photo(tile, tw, TILE_H)
         if not photo:
             print(f'[FLY] tile {tile} photo is None!')
@@ -807,7 +818,7 @@ class GameWindow:
 
         for i, tile_id in enumerate(hand):
             x = start_x + i * (tw + gap)
-            y = 30
+            y = 22
             TileDraw.draw(self.hand_canvas, x, y, tile_id, selected=(i == self.selected_tile_idx))
             if i == recommend_idx:
                 label = f'⭐{recommend_source}' if recommend_source else '⭐推荐'
@@ -855,8 +866,63 @@ class GameWindow:
                         test2 = test + [t_check]
                         if calc_shanten(test2) < new_s:
                             eff += 1
+                    # 改进评分算法，让分数有区分度
+                    # 1. 向听数权重最高（尽快听牌）
+                    # 2. 进张数次之（多听口）
+                    # 3. 危险度惩罚（避免点炮）
+                    # 4. 牌型奖励（保留搭子、顺子潜力）
                     danger = 1 if tile_suit(tile) == 3 else (3 if tile_digit(tile) in [4, 5, 6] else 2)
-                    score = -new_s * 10 + eff * 2 + (4 - danger) * 8
+                    
+                    # 【增强】搭子评分系统
+                    suit = tile_suit(tile)
+                    num = tile_digit(tile)
+                    pair_bonus = 0
+                    
+                    # 检测顺子潜力（三连张）
+                    if suit < 3 and 1 <= num <= 7:  # 数牌才检测顺子
+                        if tile in test and tile + 1 in test and tile + 2 in test:
+                            pair_bonus += 15  # 三连张，顺子雏形
+                        elif tile in test and tile + 1 in test:
+                            pair_bonus += 10  # 两面搭
+                        elif tile - 1 in test and tile + 1 in test:
+                            pair_bonus += 8   # 嵌张搭
+                        elif tile - 2 in test and tile - 1 in test:
+                            pair_bonus += 10  # 两面搭（位置不同）
+                    
+                    # 对子评分
+                    if tile in test:
+                        pair_count = test.count(tile)
+                        if pair_count >= 2:
+                            pair_bonus += 12  # 刻子潜力
+                        else:
+                            pair_bonus += 7   # 对子
+                    
+                    # 两面搭补充检测
+                    if suit < 3 and num >= 2 and num <= 8:
+                        if tile - 1 in test:
+                            pair_bonus += 5
+                        if tile + 1 in test:
+                            pair_bonus += 5
+                    
+                    # 边张搭（1-2, 8-9）
+                    if suit < 3:
+                        if num == 1 and tile + 1 in test:
+                            pair_bonus += 6
+                        elif num == 9 and tile - 1 in test:
+                            pair_bonus += 6
+                    
+                    # 安全模式：增加危险惩罚
+                    if self.strategy_mode == 'safe':
+                        danger_penalty = danger * 20
+                    else:
+                        danger_penalty = danger * 8
+                    
+                    # 【改进】新评分公式：提高搭子权重
+                    score = -new_s * 50 + eff * 15 + pair_bonus - danger_penalty
+                    
+                    # 向听数相同的情况下，用进张数和搭子数区分
+                    if new_s == current_shanten:
+                        score += eff * 5 + pair_bonus * 2
                     options.append({
                         'tile': tile,
                         'tile_name': TILE_NAMES.get(tile, str(tile)),
@@ -891,14 +957,21 @@ class GameWindow:
                 print(f'[NN] get_scores error: {e}')
 
         if nn_scores is not None:
+            # NN可用：用NN分数排序，规则分数作为参考
+            for item in options:
+                tile_id = item['tile']
+                item['nn_score'] = nn_scores[tile_id - 1] if tile_id - 1 < len(nn_scores) else 0
+            # 按NN分数降序排序
+            options.sort(key=lambda x: x['nn_score'], reverse=True)
+            self.current_options = options  # 更新为NN排序结果
+            
             self.analysis_text.insert('end', f'【🧠AI推荐 + {mode_str}】\n\n')
             for i, item in enumerate(options[:8]):
-                tile_id = item['tile']
-                nn_sc = nn_scores[tile_id - 1] if tile_id - 1 < len(nn_scores) else 0
                 marker = '⭐' if i == 0 else '  '
-                line = f"{marker}【{item['tile_name']}】AI:{nn_sc:.1f} 规则:{item['score']:.0f}\n  {item['shanten']}向听 进张{item['effective']}张\n  {item['reason']}\n\n"
+                line = f"{marker}【{item['tile_name']}】AI:{item['nn_score'] + 5.0:.1f} 规则:{item['score']:.0f}\n  {item['shanten']}向听 进张{item['effective']}张\n  {item['reason']}\n\n"
                 self.analysis_text.insert('end', line)
         else:
+            # NN不可用：用规则分数排序（后备）
             self.analysis_text.insert('end', f'【{mode_str}】\n\n')
             for i, item in enumerate(options[:8]):
                 marker = '⭐' if i == 0 else '  '
@@ -907,26 +980,26 @@ class GameWindow:
 
     def _update_table(self):
         self.table_canvas.delete('all')
-        # 显示各玩家弃牌
-        tw_s = 26
-        # 玩家弃牌(南/下)
-        for i, t in enumerate(self.game.game.discard_history[0]):
-            col, row = i % 16, i // 16
-            TileDraw.draw(self.table_canvas, 40 + col * (tw_s + 2), 210 + row * 34, t, tile_size='small')
-        # 北家弃牌
+        # 显示各玩家弃牌（canvas已增大为640x340）
+        tw_s = 28
+        # 北家弃牌（上方）
         for i, t in enumerate(self.game.game.discard_history[2]):
-            col, row = i % 16, i // 16
-            TileDraw.draw(self.table_canvas, 40 + col * (tw_s + 2), 5 + row * 34, t, tile_size='small')
-        # 西家弃牌
+            col, row = i % 19, i // 19
+            TileDraw.draw(self.table_canvas, 10 + col * 32, 10 + row * 36, t, tile_size='small')
+        # 玩家弃牌（下方）
+        for i, t in enumerate(self.game.game.discard_history[0]):
+            col, row = i % 19, i // 19
+            TileDraw.draw(self.table_canvas, 10 + col * 32, 230 + row * 36, t, tile_size='small')
+        # 西家弃牌（左下）
         for i, t in enumerate(self.game.game.discard_history[3]):
-            row = i % 7
-            col = i // 7
-            TileDraw.draw(self.table_canvas, 8 + col * 32, 50 + row * 36, t, tile_size='small')
-        # 东家弃牌
+            row = i % 9
+            col = i // 9
+            TileDraw.draw(self.table_canvas, 10 + col * 34, 70 + row * 38, t, tile_size='small')
+        # 东家弃牌（右下）
         for i, t in enumerate(self.game.game.discard_history[1]):
-            row = i % 7
-            col = i // 7
-            TileDraw.draw(self.table_canvas, 340 + col * 32, 50 + row * 36, t, tile_size='small')
+            row = i % 9
+            col = i // 9
+            TileDraw.draw(self.table_canvas, 340 + col * 34, 70 + row * 38, t, tile_size='small')
 
     def _draw_ai_hands(self):
         for pos, canvas in [('north', self.north_canvas), ('west', self.west_canvas), ('east', self.east_canvas)]:
@@ -949,6 +1022,85 @@ class GameWindow:
                         canvas.create_image(4, i * (th + 2) + 2, anchor='nw', image=back_photo)
                     else:
                         canvas.create_rectangle(4, i * (th + 2) + 2, tw, i * (th + 2) + th, fill=C_GREEN_DARK, outline=C_GREEN_MID)
+
+    def _draw_melds(self):
+        """绘制所有玩家的副露（吃碰杠明牌）"""
+        # 玩家副露 (player=0)
+        self.player_meld_canvas.delete('all')
+        player_melds = self.game.melds[0] if self.game.melds else []
+        if player_melds:
+            tw_s, th_s = 28, 38  # 小牌尺寸
+            x_offset = 10
+            for meld in player_melds:
+                mtype, tiles = meld
+                for i, t in enumerate(tiles):
+                    photo = _get_tile_photo(t, tw_s, th_s)
+                    if photo:
+                        self.player_meld_canvas.create_image(x_offset + i * (tw_s + 2), 5, anchor='nw', image=photo)
+                    else:
+                        self.player_meld_canvas.create_rectangle(x_offset + i * (tw_s + 2), 5, x_offset + i * (tw_s + 2) + tw_s, 5 + th_s, fill=C_TILE_BG, outline=C_TILE_BORDER)
+                        self.player_meld_canvas.create_text(x_offset + i * (tw_s + 2) + tw_s//2, 5 + th_s//2, text=get_tile_display(t), font=make_font(9), fill=get_tile_color(t))
+                # 副露类型标记
+                type_label = {'碰': '碰', '明杠': '杠', '暗杠': '暗杠', '加杠': '加杠', '吃': '吃'}.get(mtype, '')
+                x_offset += len(tiles) * (tw_s + 2) + 14
+                if type_label:
+                    self.player_meld_canvas.create_text(x_offset - 10, 5 + th_s // 2, text=type_label, font=make_font(8), fill=C_GOLD, anchor='e')
+                    x_offset += 4
+
+        # AI位置到player_id的映射
+        pos_pid = {'north': 2, 'east': 1, 'west': 3}
+        # 北家副露 (水平排列)
+        self.north_meld_canvas.delete('all')
+        north_melds = self.game.game.melds[2] if hasattr(self.game.game, 'melds') else []
+        if north_melds:
+            tw_s, th_s = 22, 30
+            x_offset = 10
+            for meld in north_melds:
+                mtype, tiles = meld
+                for i, t in enumerate(tiles):
+                    photo = _get_tile_photo(t, tw_s, th_s)
+                    if photo:
+                        self.north_meld_canvas.create_image(x_offset + i * (tw_s + 1), 4, anchor='nw', image=photo)
+                    else:
+                        self.north_meld_canvas.create_rectangle(x_offset + i * (tw_s + 1), 4, x_offset + i * (tw_s + 1) + tw_s, 4 + th_s, fill=C_TILE_BG, outline=C_TILE_BORDER)
+                        self.north_meld_canvas.create_text(x_offset + i * (tw_s + 1) + tw_s//2, 4 + th_s//2, text=get_tile_display(t), font=make_font(8), fill=get_tile_color(t))
+                x_offset += len(tiles) * (tw_s + 1) + 10
+
+        # 西家副露 (垂直排列)
+        self.west_meld_canvas.delete('all')
+        west_melds = self.game.game.melds[3] if hasattr(self.game.game, 'melds') else []
+        if west_melds:
+            tw_s, th_s = 22, 28
+            y_offset = 4
+            for meld in west_melds:
+                mtype, tiles = meld
+                for i, t in enumerate(tiles):
+                    col = i // 2
+                    row = i % 2
+                    photo = _get_tile_photo(t, tw_s, th_s)
+                    if photo:
+                        self.west_meld_canvas.create_image(4 + col * (tw_s + 1), y_offset + row * (th_s + 1), anchor='nw', image=photo)
+                    else:
+                        self.west_meld_canvas.create_rectangle(4 + col * (tw_s + 1), y_offset + row * (th_s + 1), 4 + col * (tw_s + 1) + tw_s, y_offset + row * (th_s + 1) + th_s, fill=C_TILE_BG, outline=C_TILE_BORDER)
+                y_offset += (th_s + 1) * 2 + 4
+
+        # 东家副露 (垂直排列)
+        self.east_meld_canvas.delete('all')
+        east_melds = self.game.game.melds[1] if hasattr(self.game.game, 'melds') else []
+        if east_melds:
+            tw_s, th_s = 22, 28
+            y_offset = 4
+            for meld in east_melds:
+                mtype, tiles = meld
+                for i, t in enumerate(tiles):
+                    col = i // 2
+                    row = i % 2
+                    photo = _get_tile_photo(t, tw_s, th_s)
+                    if photo:
+                        self.east_meld_canvas.create_image(4 + col * (tw_s + 1), y_offset + row * (th_s + 1), anchor='nw', image=photo)
+                    else:
+                        self.east_meld_canvas.create_rectangle(4 + col * (tw_s + 1), y_offset + row * (th_s + 1), 4 + col * (tw_s + 1) + tw_s, y_offset + row * (th_s + 1) + th_s, fill=C_TILE_BG, outline=C_TILE_BORDER)
+                y_offset += (th_s + 1) * 2 + 4
 
     def _on_hand_click(self, event):
         if not self.my_turn or not self.game_started or self.waiting_claim:
@@ -1043,6 +1195,13 @@ class GameWindow:
                 # 保存继续函数，玩家点「跳过」后继续下一个AI
                 self._claim_continue = lambda: self._do_skip_claim(pos_list, idx + 1)
                 self.table_label.config(text=f'【{pos}】出牌：可选择操作')
+                return
+
+            # 检查其他 AI 是否能吃碰杠
+            ai_claimed = self._check_ai_claims(pos, tile)
+            if ai_claimed:
+                # 有AI吃了/碰了/杠了，会自己出牌，然后继续
+                self.root.after(1200, lambda: self._ai_turn_sequence(pos_list, idx + 1))
             else:
                 # 无人可操作，800ms后下一个AI
                 self.root.after(800, lambda: self._ai_turn_sequence(pos_list, idx + 1))
@@ -1064,7 +1223,9 @@ class GameWindow:
             # 摸牌动画
             self._animate_draw(tile, callback=self._after_draw)
         else:
-            self._after_draw()
+            # 【新增】牌墙用完，流局处理
+            self.log('【系统】牌墙已空，流局！')
+            self._handle_draw_game()
 
     def _after_draw(self):
         self._refresh_all()
@@ -1073,61 +1234,87 @@ class GameWindow:
         if self.game.can_win():
             self._enable_claim('hu')
 
-    def _on_claim(self, action: str):
+    def _handle_draw_game(self):
+        """流局处理"""
+        self.game_started = False
+        self.my_turn = False
+        self.stats['losses'] += 1
+        user_system.record_game(self.username, won=False, stake=self.stake)
         self._disable_claims()
+        self.btn_discard.config(state='disabled')
+        self.btn_skip.config(state='disabled')
+        self.table_label.config(text='流局 - 牌墙已空')
+        messagebox.showinfo('流局', '牌墙已空，本局流局！')
+        self._refresh_all()
+
+    def _on_claim(self, action: str):
+        print(f'[DEBUG] _on_claim called with action={action}')
         if action == 'hu':
+            self._disable_claims()
             self.log('🎉 你和牌了！')
             self.stats['wins'] += 1
-            # 记录战绩
             user_system.record_game(self.username, won=True, stake=self.stake)
-            # 胡牌动画
             self._show_win_animation()
         elif action == 'pong':
+            self._disable_claims()
             tile = self.game.game.last_discard
+            print(f'[DEBUG] Pong tile={tile}, hand={self.game.player_hand}')
             self.game.do_pong(tile)
             self.log(f'你碰了 {TILE_NAMES.get(tile)}')
-            self._disable_claims()  # ← 关键：解除等待标记
             self.my_turn = True
             self._refresh_all()
             self.table_label.config(text='碰牌后请出牌')
         elif action == 'kong':
+            self._disable_claims()
             tile = self.game.game.last_discard
             self.game.do_kong(tile)
             self.log(f'你杠了 {TILE_NAMES.get(tile)}')
-            # 杠后补摸一张
             draw_tile = self.game.draw_player_tile()
             if draw_tile is not None:
                 self.log(f'杠上摸牌: {TILE_NAMES.get(draw_tile)}')
-            self._disable_claims()  # ← 关键：解除等待标记
+            else:
+                # 【修复】杠后牌墙空，流局
+                self.log('【系统】杠后牌墙已空，流局！')
+                self._handle_draw_game()
+                return
             self.my_turn = True
             self._refresh_all()
             self.table_label.config(text='杠后请出牌')
         elif action == 'chi':
-            # 吃牌 - 默认选第一个组合 TODO: 多吃选项
-            combos = self.game.can_chi(self.game.game.last_discard)
+            self._disable_claims()
+            tile = self.game.game.last_discard
+            combos = self.game.can_chi(tile)
             if combos:
                 self.game.do_chi(combos[0])
                 self.log(f'你吃了 {TILE_NAMES.get(combos[0][0])}')
-                self._disable_claims()  # ← 关键：解除等待标记
                 self.my_turn = True
                 self._refresh_all()
                 self.table_label.config(text='吃牌后请出牌')
         elif action == 'skip':
-            # 跳过吃碰杠
             self._disable_claims()
             if hasattr(self, '_claim_continue') and self._claim_continue:
                 self._claim_continue()
 
+    def _on_pong(self):
+        """碰按钮的 bind 回调，直接调用 _on_claim"""
+        self._on_claim('pong')
+
     def _enable_claim(self, tp='all', discard_from=None):
         self.waiting_claim = True
         tile = self.game.game.last_discard
+        print(f'[DEBUG] _enable_claim: tile={tile}, tp={tp}')
         if tp == 'all':
+            can_pong = self.game.can_pong(tile)
+            print(f'[DEBUG] can_pong={can_pong}, player_hand={self.game.player_hand}')
             if self.game.can_win():
                 self.btn_hu.config(state='normal')
+                print('[DEBUG] Hu button enabled')
             if self.game.can_kong(tile):
                 self.btn_kong.config(state='normal')
-            if self.game.can_pong(tile):
+                print('[DEBUG] Kong button enabled')
+            if can_pong:
                 self.btn_pong.config(state='normal')
+                print('[DEBUG] Pong button ENABLED!')
             # 吃仅限上家（西家）
             if discard_from == 'west' and self.game.can_chi(tile):
                 self.btn_chi.config(state='normal')
@@ -1142,21 +1329,11 @@ class GameWindow:
         self._hide_claim_hint()
 
     def _show_claim_hint(self):
-        """在手牌上方显示碰/杠提示标签"""
-        tile = self.game.game.last_discard
-        if tile is None:
-            return
-        can_p = self.game.can_pong(tile)
-        can_k = self.game.can_kong(tile)
-        if can_p:
-            self.lbl_pong.pack(side='left', padx=10)
-        if can_k:
-            self.lbl_kong.pack(side='left', padx=10)
+        """吃碰杠提示已由按钮状态表示，无需额外标签"""
+        pass
 
     def _hide_claim_hint(self):
-        """隐藏碰/杠提示标签"""
-        self.lbl_pong.pack_forget()
-        self.lbl_kong.pack_forget()
+        pass
 
     def _on_hand_double_click(self, event):
         """双击手牌直接出牌"""
@@ -1244,6 +1421,150 @@ class GameWindow:
         if self.on_logout:
             self.on_logout()
 
+    # ========== AI 吃碰杠 ==========
+    def _check_ai_claims(self, discarder_pos, tile):
+        """检查其他 AI 玩家是否能对 discarder_pos 打出的 tile 进行吃碰杠"""
+        for pos in ['east', 'north', 'west']:
+            if pos == discarder_pos:
+                continue
+            hand = self.game.ai_hands[pos]
+            if not hand:
+                continue
+            
+            # 检查杠（需要手牌有3张）
+            if hand.count(tile) >= 3:
+                self._ai_kong(pos, tile, discarder_pos)
+                return True
+            
+            # 检查碰（需要手牌有2张）
+            if hand.count(tile) >= 2:
+                import random
+                if random.random() < 0.8:
+                    self._ai_pong(pos, tile, discarder_pos)
+                    return True
+            
+            # 检查吃（仅下家可以）
+            if pos == self._next_pos(discarder_pos):
+                chi_options = self._find_chi_options(hand, tile)
+                if chi_options:
+                    self._ai_chi(pos, tile, chi_options[0], discarder_pos)
+                    return True
+        return False
+
+    def _next_pos(self, pos):
+        """返回 pos 的下家"""
+        order = ['east', 'south', 'west', 'north']
+        idx = order.index(pos)
+        return order[(idx + 1) % 4]
+
+    def _find_chi_options(self, hand, tile):
+        """找出所有可以吃 tile 的选项"""
+        options = []
+        suit = tile // 9
+        num = tile % 9
+        if suit >= 3:  # 字牌不能吃
+            return options
+        if num >= 2 and (tile-2) in hand and (tile-1) in hand:
+            options.append([tile-2, tile-1, tile])
+        if num >= 1 and num <= 7 and (tile-1) in hand and (tile+1) in hand:
+            options.append([tile-1, tile, tile+1])
+        if num <= 6 and (tile+1) in hand and (tile+2) in hand:
+            options.append([tile, tile+1, tile+2])
+        return options
+
+    def _ai_kong(self, pos, tile, from_pos):
+        """AI 执行明杠"""
+        hand = self.game.ai_hands[pos]
+        for _ in range(3):
+            hand.remove(tile)
+        if pos not in self.game.ai_melds:
+            self.game.ai_melds[pos] = []
+        self.game.ai_melds[pos].append({'type': 'kong', 'tiles': [tile, tile, tile, tile], 'from': from_pos, 'claimed': tile})
+        if self.game.discard_pools[from_pos] and self.game.discard_pools[from_pos][-1] == tile:
+            self.game.discard_pools[from_pos].pop()
+        # 【修复】牌墙摸牌，添加流局检测
+        if self.game.wall:
+            drawn = self.game.wall.pop()
+            hand.append(drawn)
+            self.log(f'【{pos}】杠上摸牌 {TILE_NAMES.get(drawn)}')
+        else:
+            self.log('【系统】牌墙已空，流局！')
+            self._handle_draw_game()
+            return
+        self._refresh_all()
+        self._draw_ai_hands()
+        self.table_label.config(text=f'{self.ai_winds[pos]} 杠了 {TILE_NAMES[tile]}！')
+        self.log(f'【{pos}】明杠 {TILE_NAMES[tile]}')
+        self.root.after(800, lambda: self._ai_discard_and_continue(pos))
+
+    def _ai_pong(self, pos, tile, from_pos):
+        """AI 执行碰"""
+        hand = self.game.ai_hands[pos]
+        for _ in range(2):
+            hand.remove(tile)
+        if pos not in self.game.ai_melds:
+            self.game.ai_melds[pos] = []
+        self.game.ai_melds[pos].append({'type': 'pong', 'tiles': [tile, tile, tile], 'from': from_pos, 'claimed': tile})
+        if self.game.discard_pools[from_pos] and self.game.discard_pools[from_pos][-1] == tile:
+            self.game.discard_pools[from_pos].pop()
+        self._refresh_all()
+        self._draw_ai_hands()
+        self.table_label.config(text=f'{self.ai_winds[pos]} 碰了 {TILE_NAMES[tile]}！')
+        self.log(f'【{pos}】碰 {TILE_NAMES[tile]}')
+        self.root.after(800, lambda: self._ai_discard_and_continue(pos))
+
+    def _ai_chi(self, pos, tile, chi_tiles, from_pos):
+        """AI 执行吃"""
+        hand = self.game.ai_hands[pos]
+        for t in chi_tiles:
+            if t != tile and t in hand:
+                hand.remove(t)
+        if pos not in self.game.ai_melds:
+            self.game.ai_melds[pos] = []
+        self.game.ai_melds[pos].append({'type': 'chi', 'tiles': sorted(chi_tiles), 'from': from_pos, 'claimed': tile})
+        if self.game.discard_pools[from_pos] and self.game.discard_pools[from_pos][-1] == tile:
+            self.game.discard_pools[from_pos].pop()
+        self._refresh_all()
+        self._draw_ai_hands()
+        self.table_label.config(text=f'{self.ai_winds[pos]} 吃了 {TILE_NAMES[tile]}！')
+        self.log(f'【{pos}】吃 {TILE_NAMES[tile]}')
+        self.root.after(800, lambda: self._ai_discard_and_continue(pos))
+
+    def _ai_discard_and_continue(self, pos):
+        """AI 吃碰杠后出牌"""
+        tile = self.game.ai_discard(pos)
+        if tile:
+            tile_name = TILE_NAMES.get(tile, str(tile))
+            self.log(f'【{pos}】出牌: {tile_name}')
+            self._update_table()
+            self._draw_ai_hands()
+            self._refresh_all()
+            
+            # 【修复】检查玩家是否能吃碰杠胡
+            if self._check_player_claims(tile, discard_from=pos):
+                self._claim_from_pos_idx = ['east', 'north', 'west'].index(pos)
+                self.waiting_claim = True
+                self._enable_claim('all', discard_from=pos)
+                self._show_claim_hint()
+                self._claim_continue = lambda: self._do_skip_claim(['east', 'north', 'west'], ['east', 'north', 'west'].index(pos) + 1)
+                self.table_label.config(text=f'【{pos}】出牌：可选择操作')
+                return
+            
+            # 【修复】检查其他AI是否能吃碰杠
+            ai_claimed = self._check_ai_claims(pos, tile)
+            if ai_claimed:
+                return  # 其他AI碰杠后会调用自己的出牌逻辑
+            
+            # 【修复】继续下一个AI或回到玩家回合
+            pos_list = ['east', 'north', 'west']
+            idx = pos_list.index(pos)
+            if idx < len(pos_list) - 1:
+                self.root.after(800, lambda: self._ai_turn_sequence(pos_list, idx + 1))
+            else:
+                # 所有AI出完牌，轮到玩家摸牌
+                self.root.after(500, self._player_draw_phase)
+
+
 
 def launch_game(username, on_logout=None, stake=0, room_name=''):
     user_system.init_db()
@@ -1251,3 +1572,7 @@ def launch_game(username, on_logout=None, stake=0, room_name=''):
 
 if __name__ == '__main__':
     launch_game('Player')
+
+
+
+
